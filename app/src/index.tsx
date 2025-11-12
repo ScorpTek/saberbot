@@ -11,6 +11,7 @@ import store, { persistor } from './store';
 
 import ChatPage from './components/pages/chat';
 import LandingPage from './components/pages/landing';
+import { PromptGeneratorPage } from './components/pages/prompt-generator';
 
 import './index.scss';
 
@@ -19,6 +20,12 @@ const router = createBrowserRouter([
         path: "/",
         element: <AppContextProvider>
             <LandingPage landing={true} />
+        </AppContextProvider>,
+    },
+    {
+        path: "/prompt-generator",
+        element: <AppContextProvider>
+            <PromptGeneratorPage />
         </AppContextProvider>,
     },
     {
