@@ -1,0 +1,720 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hacker's Bedroom - First Person Exploration</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Courier New', monospace;
+            overflow: hidden;
+            background: #000;
+        }
+
+        #game-canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #instructions {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #0f0;
+            background: rgba(0, 0, 0, 0.8);
+            padding: 15px;
+            border: 2px solid #0f0;
+            font-size: 14px;
+            max-width: 300px;
+            z-index: 100;
+        }
+
+        #instructions h2 {
+            margin-bottom: 10px;
+            color: #0ff;
+        }
+
+        #instructions p {
+            margin: 5px 0;
+        }
+
+        #crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 20px;
+            height: 20px;
+            pointer-events: none;
+            z-index: 50;
+        }
+
+        #crosshair::before,
+        #crosshair::after {
+            content: '';
+            position: absolute;
+            background: rgba(0, 255, 0, 0.5);
+        }
+
+        #crosshair::before {
+            top: 50%;
+            left: 0;
+            width: 100%;
+            height: 2px;
+            transform: translateY(-50%);
+        }
+
+        #crosshair::after {
+            left: 50%;
+            top: 0;
+            width: 2px;
+            height: 100%;
+            transform: translateX(-50%);
+        }
+
+        #interact-prompt {
+            position: absolute;
+            bottom: 100px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #0ff;
+            background: rgba(0, 0, 0, 0.9);
+            padding: 10px 20px;
+            border: 2px solid #0ff;
+            display: none;
+            font-size: 16px;
+            z-index: 50;
+        }
+
+        .fade-in {
+            animation: fadeIn 0.3s;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+    <div id="instructions">
+        <h2>[ CONTROLS ]</h2>
+        <p><strong>WASD</strong> - Move</p>
+        <p><strong>Mouse</strong> - Look Around</p>
+        <p><strong>E</strong> - Interact</p>
+        <p><strong>ESC</strong> - Release Mouse</p>
+        <p style="margin-top: 10px; color: #ff0;">Click to start exploring</p>
+    </div>
+
+    <div id="crosshair"></div>
+    <div id="interact-prompt">Press E to interact</div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // Game State
+        let scene, camera, renderer;
+        let moveForward = false, moveBackward = false, moveLeft = false, moveRight = false;
+        let velocity = new THREE.Vector3();
+        let direction = new THREE.Vector3();
+        let prevTime = performance.now();
+        let controlsEnabled = false;
+        let euler = new THREE.Euler(0, 0, 0, 'YXZ');
+        let interactables = [];
+        let currentInteractable = null;
+
+        const PI_2 = Math.PI / 2;
+        const PLAYER_HEIGHT = 1.7;
+        const MOVE_SPEED = 10.0;
+        const MOUSE_SENSITIVITY = 0.002;
+
+        // Initialize
+        function init() {
+            // Scene
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x0a0a0a);
+            scene.fog = new THREE.Fog(0x0a0a0a, 0, 50);
+
+            // Camera
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(0, PLAYER_HEIGHT, 5);
+
+            // Renderer
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            document.body.appendChild(renderer.domElement);
+
+            // Lighting
+            setupLighting();
+
+            // Build the room
+            buildRoom();
+
+            // Event listeners
+            setupEventListeners();
+
+            // Start animation loop
+            animate();
+        }
+
+        function setupLighting() {
+            // Ambient light (very dim)
+            const ambientLight = new THREE.AmbientLight(0x1a1a2e, 0.3);
+            scene.add(ambientLight);
+
+            // Monitor glow (cyan/blue)
+            const monitorLight = new THREE.PointLight(0x00ffff, 2, 10);
+            monitorLight.position.set(-3, 1.5, -4.5);
+            scene.add(monitorLight);
+
+            // Secondary monitor glow
+            const monitorLight2 = new THREE.PointLight(0x0080ff, 1.5, 8);
+            monitorLight2.position.set(-1.5, 1.5, -4.5);
+            scene.add(monitorLight2);
+
+            // LED strip lights (purple/pink)
+            const ledLight1 = new THREE.PointLight(0xff00ff, 1, 15);
+            ledLight1.position.set(4, 2.5, -4);
+            scene.add(ledLight1);
+
+            const ledLight2 = new THREE.PointLight(0xff0080, 1, 15);
+            ledLight2.position.set(-4, 2.5, -4);
+            scene.add(ledLight2);
+
+            // Desk lamp (warm light)
+            const deskLamp = new THREE.PointLight(0xffaa00, 0.8, 5);
+            deskLamp.position.set(2, 2, -4);
+            deskLamp.castShadow = true;
+            scene.add(deskLamp);
+        }
+
+        function buildRoom() {
+            const textureLoader = new THREE.TextureLoader();
+
+            // Floor
+            const floorGeometry = new THREE.PlaneGeometry(10, 10);
+            const floorMaterial = new THREE.MeshStandardMaterial({
+                color: 0x1a1a1a,
+                roughness: 0.8,
+                metalness: 0.2
+            });
+            const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Ceiling
+            const ceiling = new THREE.Mesh(floorGeometry, new THREE.MeshStandardMaterial({
+                color: 0x0a0a0a,
+                roughness: 1
+            }));
+            ceiling.rotation.x = Math.PI / 2;
+            ceiling.position.y = 3;
+            scene.add(ceiling);
+
+            // Walls
+            const wallMaterial = new THREE.MeshStandardMaterial({
+                color: 0x1a1a2e,
+                roughness: 0.9
+            });
+
+            // Back wall
+            const backWall = new THREE.Mesh(new THREE.PlaneGeometry(10, 3), wallMaterial);
+            backWall.position.set(0, 1.5, -5);
+            scene.add(backWall);
+
+            // Left wall
+            const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(10, 3), wallMaterial);
+            leftWall.position.set(-5, 1.5, 0);
+            leftWall.rotation.y = Math.PI / 2;
+            scene.add(leftWall);
+
+            // Right wall
+            const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(10, 3), wallMaterial);
+            rightWall.position.set(5, 1.5, 0);
+            rightWall.rotation.y = -Math.PI / 2;
+            scene.add(rightWall);
+
+            // Desk
+            createDesk();
+
+            // Monitors and Computer Setup
+            createComputerSetup();
+
+            // Bed
+            createBed();
+
+            // Posters and Decorations
+            createPosters();
+
+            // Electronics and Cables
+            createElectronics();
+
+            // Shelves with stuff
+            createShelves();
+        }
+
+        function createDesk() {
+            // Desk top
+            const deskTop = new THREE.Mesh(
+                new THREE.BoxGeometry(4, 0.1, 1.5),
+                new THREE.MeshStandardMaterial({ color: 0x2a2a2a })
+            );
+            deskTop.position.set(-1.5, 0.75, -4);
+            deskTop.castShadow = true;
+            scene.add(deskTop);
+
+            // Desk legs
+            const legGeometry = new THREE.BoxGeometry(0.1, 0.75, 0.1);
+            const legMaterial = new THREE.MeshStandardMaterial({ color: 0x1a1a1a });
+
+            const positions = [
+                [-3.3, 0.375, -3.3], [-3.3, 0.375, -4.6],
+                [0.3, 0.375, -3.3], [0.3, 0.375, -4.6]
+            ];
+
+            positions.forEach(pos => {
+                const leg = new THREE.Mesh(legGeometry, legMaterial);
+                leg.position.set(...pos);
+                leg.castShadow = true;
+                scene.add(leg);
+            });
+        }
+
+        function createComputerSetup() {
+            // Main monitor
+            const monitor1 = createMonitor(-3, 0.8, -4.5, 0x001a1a);
+            monitor1.userData.type = 'monitor';
+            monitor1.userData.message = 'Monitor displays: "root@hacker:~$ accessing mainframe..."';
+            interactables.push(monitor1);
+
+            // Second monitor
+            const monitor2 = createMonitor(-1.5, 0.8, -4.5, 0x000f1a);
+            monitor2.userData.type = 'monitor';
+            monitor2.userData.message = 'Monitor shows cascading green code matrix...';
+            interactables.push(monitor2);
+
+            // Keyboard
+            const keyboard = new THREE.Mesh(
+                new THREE.BoxGeometry(0.6, 0.02, 0.2),
+                new THREE.MeshStandardMaterial({ color: 0x1a1a1a })
+            );
+            keyboard.position.set(-2.2, 0.81, -3.5);
+            keyboard.castShadow = true;
+            keyboard.userData.type = 'keyboard';
+            keyboard.userData.message = 'Mechanical keyboard with custom RGB backlighting';
+            interactables.push(keyboard);
+            scene.add(keyboard);
+
+            // Mouse
+            const mouse = new THREE.Mesh(
+                new THREE.BoxGeometry(0.08, 0.04, 0.12),
+                new THREE.MeshStandardMaterial({ color: 0xff0000 })
+            );
+            mouse.position.set(-1.4, 0.81, -3.5);
+            mouse.castShadow = true;
+            scene.add(mouse);
+
+            // PC Tower with RGB
+            const pcTower = new THREE.Mesh(
+                new THREE.BoxGeometry(0.3, 0.6, 0.5),
+                new THREE.MeshStandardMaterial({
+                    color: 0x0a0a0a,
+                    metalness: 0.8,
+                    roughness: 0.2
+                })
+            );
+            pcTower.position.set(0.2, 0.3, -4.2);
+            pcTower.castShadow = true;
+
+            // PC window with RGB light
+            const pcWindow = new THREE.Mesh(
+                new THREE.BoxGeometry(0.25, 0.5, 0.01),
+                new THREE.MeshStandardMaterial({
+                    color: 0xff00ff,
+                    emissive: 0xff00ff,
+                    emissiveIntensity: 0.5,
+                    transparent: true,
+                    opacity: 0.6
+                })
+            );
+            pcWindow.position.set(0.2, 0.3, -3.9);
+            scene.add(pcWindow);
+
+            pcTower.userData.type = 'pc';
+            pcTower.userData.message = 'Custom built gaming/hacking rig - watercooled with RGB';
+            interactables.push(pcTower);
+            scene.add(pcTower);
+        }
+
+        function createMonitor(x, y, z, screenColor) {
+            const monitorGroup = new THREE.Group();
+
+            // Monitor frame
+            const frame = new THREE.Mesh(
+                new THREE.BoxGeometry(0.8, 0.5, 0.05),
+                new THREE.MeshStandardMaterial({ color: 0x0a0a0a })
+            );
+            frame.castShadow = true;
+            monitorGroup.add(frame);
+
+            // Monitor screen (glowing)
+            const screen = new THREE.Mesh(
+                new THREE.BoxGeometry(0.75, 0.45, 0.01),
+                new THREE.MeshStandardMaterial({
+                    color: screenColor,
+                    emissive: screenColor,
+                    emissiveIntensity: 0.8
+                })
+            );
+            screen.position.z = 0.03;
+            monitorGroup.add(screen);
+
+            // Monitor stand
+            const stand = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.05, 0.08, 0.1, 8),
+                new THREE.MeshStandardMaterial({ color: 0x1a1a1a })
+            );
+            stand.position.set(0, -0.3, 0);
+            monitorGroup.add(stand);
+
+            monitorGroup.position.set(x, y, z);
+            scene.add(monitorGroup);
+
+            return monitorGroup;
+        }
+
+        function createBed() {
+            // Bed frame
+            const bedFrame = new THREE.Mesh(
+                new THREE.BoxGeometry(2, 0.3, 3),
+                new THREE.MeshStandardMaterial({ color: 0x1a1a1a })
+            );
+            bedFrame.position.set(3, 0.15, 2);
+            bedFrame.castShadow = true;
+            scene.add(bedFrame);
+
+            // Mattress
+            const mattress = new THREE.Mesh(
+                new THREE.BoxGeometry(1.9, 0.3, 2.9),
+                new THREE.MeshStandardMaterial({ color: 0x1a1a3e })
+            );
+            mattress.position.set(3, 0.45, 2);
+            mattress.castShadow = true;
+            scene.add(mattress);
+
+            // Pillow
+            const pillow = new THREE.Mesh(
+                new THREE.BoxGeometry(0.6, 0.15, 0.4),
+                new THREE.MeshStandardMaterial({ color: 0x0a0a1a })
+            );
+            pillow.position.set(3, 0.68, 3);
+            pillow.castShadow = true;
+            scene.add(pillow);
+
+            // Laptop on bed
+            const laptop = new THREE.Mesh(
+                new THREE.BoxGeometry(0.4, 0.02, 0.3),
+                new THREE.MeshStandardMaterial({
+                    color: 0x2a2a2a,
+                    metalness: 0.6
+                })
+            );
+            laptop.position.set(3, 0.62, 1.5);
+            laptop.rotation.y = 0.3;
+            laptop.castShadow = true;
+            laptop.userData.type = 'laptop';
+            laptop.userData.message = 'Backup laptop running Kali Linux for pentesting';
+            interactables.push(laptop);
+            scene.add(laptop);
+        }
+
+        function createPosters() {
+            // Matrix-style poster
+            const poster1 = new THREE.Mesh(
+                new THREE.PlaneGeometry(1, 1.4),
+                new THREE.MeshStandardMaterial({
+                    color: 0x00ff00,
+                    emissive: 0x003300,
+                    emissiveIntensity: 0.2
+                })
+            );
+            poster1.position.set(-4.9, 1.8, -2);
+            poster1.rotation.y = Math.PI / 2;
+            scene.add(poster1);
+
+            // Anonymous/hacker poster
+            const poster2 = new THREE.Mesh(
+                new THREE.PlaneGeometry(1, 1.4),
+                new THREE.MeshStandardMaterial({
+                    color: 0x1a1a1a,
+                    emissive: 0x330000,
+                    emissiveIntensity: 0.1
+                })
+            );
+            poster2.position.set(1, 2, -4.9);
+            scene.add(poster2);
+
+            // Cyberpunk poster
+            const poster3 = new THREE.Mesh(
+                new THREE.PlaneGeometry(1.2, 0.8),
+                new THREE.MeshStandardMaterial({
+                    color: 0xff00ff,
+                    emissive: 0x330033,
+                    emissiveIntensity: 0.2
+                })
+            );
+            poster3.position.set(4.9, 1.8, 0);
+            poster3.rotation.y = -Math.PI / 2;
+            scene.add(poster3);
+        }
+
+        function createElectronics() {
+            // Router with blinking lights
+            const router = new THREE.Mesh(
+                new THREE.BoxGeometry(0.3, 0.1, 0.2),
+                new THREE.MeshStandardMaterial({ color: 0x1a1a1a })
+            );
+            router.position.set(-0.5, 0.82, -4.5);
+
+            // Router LEDs
+            const led1 = new THREE.Mesh(
+                new THREE.SphereGeometry(0.02),
+                new THREE.MeshStandardMaterial({
+                    color: 0x00ff00,
+                    emissive: 0x00ff00,
+                    emissiveIntensity: 1
+                })
+            );
+            led1.position.set(-0.5, 0.87, -4.4);
+            scene.add(led1);
+
+            router.userData.type = 'router';
+            router.userData.message = 'Modified router running custom firmware for anonymity';
+            interactables.push(router);
+            scene.add(router);
+
+            // Energy drink cans
+            for (let i = 0; i < 3; i++) {
+                const can = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.04, 0.04, 0.15, 16),
+                    new THREE.MeshStandardMaterial({
+                        color: i % 2 === 0 ? 0x00ff00 : 0x0000ff,
+                        metalness: 0.8,
+                        roughness: 0.2
+                    })
+                );
+                can.position.set(-0.2 + i * 0.1, 0.88, -3.6);
+                can.castShadow = true;
+                scene.add(can);
+            }
+
+            // Cables on floor
+            createCables();
+        }
+
+        function createCables() {
+            const cableGeometry = new THREE.CylinderGeometry(0.02, 0.02, 2, 8);
+            const cableMaterial = new THREE.MeshStandardMaterial({ color: 0x0a0a0a });
+
+            for (let i = 0; i < 4; i++) {
+                const cable = new THREE.Mesh(cableGeometry, cableMaterial);
+                cable.position.set(-2 + i * 0.5, 0.02, -3.5 + i * 0.3);
+                cable.rotation.z = Math.PI / 2 + i * 0.2;
+                scene.add(cable);
+            }
+        }
+
+        function createShelves() {
+            // Bookshelf
+            const shelf = new THREE.Mesh(
+                new THREE.BoxGeometry(1.5, 0.05, 0.3),
+                new THREE.MeshStandardMaterial({ color: 0x2a2a2a })
+            );
+            shelf.position.set(-4, 2, 2);
+            scene.add(shelf);
+
+            // Books and items on shelf
+            for (let i = 0; i < 5; i++) {
+                const book = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.1, 0.3, 0.2),
+                    new THREE.MeshStandardMaterial({
+                        color: [0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0xff00ff][i]
+                    })
+                );
+                book.position.set(-4.5 + i * 0.25, 2.18, 2);
+                book.rotation.y = (Math.random() - 0.5) * 0.2;
+                book.castShadow = true;
+                scene.add(book);
+            }
+
+            // Arduino/Raspberry Pi
+            const raspberryPi = new THREE.Mesh(
+                new THREE.BoxGeometry(0.15, 0.02, 0.1),
+                new THREE.MeshStandardMaterial({ color: 0x00ff00 })
+            );
+            raspberryPi.position.set(-3.2, 2.03, 2);
+            raspberryPi.userData.type = 'pi';
+            raspberryPi.userData.message = 'Raspberry Pi 4 - currently running network monitoring tools';
+            interactables.push(raspberryPi);
+            scene.add(raspberryPi);
+
+            // VR Headset
+            const vrHeadset = new THREE.Mesh(
+                new THREE.BoxGeometry(0.2, 0.15, 0.1),
+                new THREE.MeshStandardMaterial({
+                    color: 0x1a1a1a,
+                    metalness: 0.7
+                })
+            );
+            vrHeadset.position.set(1.5, 0.82, -3.7);
+            vrHeadset.userData.type = 'vr';
+            vrHeadset.userData.message = 'VR headset for virtual hacking simulations';
+            interactables.push(vrHeadset);
+            scene.add(vrHeadset);
+        }
+
+        function setupEventListeners() {
+            // Pointer lock
+            document.body.addEventListener('click', () => {
+                document.body.requestPointerLock();
+            });
+
+            document.addEventListener('pointerlockchange', () => {
+                controlsEnabled = document.pointerLockElement === document.body;
+                if (controlsEnabled) {
+                    document.getElementById('instructions').style.display = 'none';
+                } else {
+                    document.getElementById('instructions').style.display = 'block';
+                }
+            });
+
+            // Mouse movement
+            document.addEventListener('mousemove', onMouseMove);
+
+            // Keyboard
+            document.addEventListener('keydown', onKeyDown);
+            document.addEventListener('keyup', onKeyUp);
+
+            // Window resize
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function onMouseMove(event) {
+            if (!controlsEnabled) return;
+
+            const movementX = event.movementX || 0;
+            const movementY = event.movementY || 0;
+
+            euler.setFromQuaternion(camera.quaternion);
+            euler.y -= movementX * MOUSE_SENSITIVITY;
+            euler.x -= movementY * MOUSE_SENSITIVITY;
+            euler.x = Math.max(-PI_2, Math.min(PI_2, euler.x));
+            camera.quaternion.setFromEuler(euler);
+        }
+
+        function onKeyDown(event) {
+            switch (event.code) {
+                case 'KeyW': moveForward = true; break;
+                case 'KeyS': moveBackward = true; break;
+                case 'KeyA': moveLeft = true; break;
+                case 'KeyD': moveRight = true; break;
+                case 'KeyE': interactWithObject(); break;
+                case 'Escape': document.exitPointerLock(); break;
+            }
+        }
+
+        function onKeyUp(event) {
+            switch (event.code) {
+                case 'KeyW': moveForward = false; break;
+                case 'KeyS': moveBackward = false; break;
+                case 'KeyA': moveLeft = false; break;
+                case 'KeyD': moveRight = false; break;
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function checkInteractables() {
+            const raycaster = new THREE.Raycaster();
+            raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+
+            const intersects = raycaster.intersectObjects(interactables, true);
+            const interactPrompt = document.getElementById('interact-prompt');
+
+            if (intersects.length > 0 && intersects[0].distance < 3) {
+                let intersectedObject = intersects[0].object;
+                while (intersectedObject && !intersectedObject.userData.type) {
+                    intersectedObject = intersectedObject.parent;
+                }
+
+                if (intersectedObject && intersectedObject.userData.type) {
+                    currentInteractable = intersectedObject;
+                    interactPrompt.style.display = 'block';
+                    return;
+                }
+            }
+
+            currentInteractable = null;
+            interactPrompt.style.display = 'none';
+        }
+
+        function interactWithObject() {
+            if (currentInteractable && currentInteractable.userData.message) {
+                alert(currentInteractable.userData.message);
+            }
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            if (controlsEnabled) {
+                const time = performance.now();
+                const delta = (time - prevTime) / 1000;
+
+                velocity.x -= velocity.x * 10.0 * delta;
+                velocity.z -= velocity.z * 10.0 * delta;
+
+                direction.z = Number(moveForward) - Number(moveBackward);
+                direction.x = Number(moveRight) - Number(moveLeft);
+                direction.normalize();
+
+                if (moveForward || moveBackward) velocity.z -= direction.z * MOVE_SPEED * delta;
+                if (moveLeft || moveRight) velocity.x -= direction.x * MOVE_SPEED * delta;
+
+                const moveX = velocity.x * delta;
+                const moveZ = velocity.z * delta;
+
+                camera.translateX(moveX);
+                camera.translateZ(moveZ);
+
+                // Keep player on ground and within room bounds
+                camera.position.y = PLAYER_HEIGHT;
+                camera.position.x = Math.max(-4.5, Math.min(4.5, camera.position.x));
+                camera.position.z = Math.max(-4.5, Math.min(4.5, camera.position.z));
+
+                prevTime = time;
+
+                checkInteractables();
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // Start the game
+        init();
+    </script>
+</body>
+</html>
